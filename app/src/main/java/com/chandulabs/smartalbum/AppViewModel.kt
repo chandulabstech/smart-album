@@ -33,6 +33,7 @@ class AppViewModel(private val app: Application) : AndroidViewModel(app) {
     private val db = AppDb.get(app); val dao = db.dao()
     val clip = ScanEngine.clip(app)
     var status: String get() = ScanEngine.status; set(v) { ScanEngine.status = v }
+    val etaText: String get() = ScanEngine.etaText
     val progress: Float? get() = ScanEngine.progress; val scanning: Boolean get() = ScanEngine.scanning
     var modelReady: Boolean get() = ScanEngine.modelReady; set(v) { ScanEngine.modelReady = v }
     var modelDownload by mutableStateOf<Float?>(null); var modelError by mutableStateOf<String?>(null)

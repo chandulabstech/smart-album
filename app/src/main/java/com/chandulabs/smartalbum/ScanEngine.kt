@@ -25,6 +25,9 @@ object ScanEngine {
     var status by mutableStateOf("Ready"); var progress by mutableStateOf<Float?>(null)
     var scanning by mutableStateOf(false); var modelReady by mutableStateOf(false)
     var done by mutableStateOf(0); var total by mutableStateOf(0)
+    /** Estimated time left for the current scan, e.g. "about 6 min left"; empty until enough photos are done to judge. */
+    var etaText by mutableStateOf("")
+    private fun etaFormat(sec: Long): String = when { sec < 45 -> "less than a minute left"; sec < 90 * 60 -> "about ${(sec + 30) / 60} min left"; else -> "about ${sec / 3600} h ${(sec % 3600 + 30) / 60} min left" }
     /** Bumped whenever a photo gets new AI data, so cached embeddings know to refresh. */
     @Volatile var gen = 0
 
@@ -69,7 +72,7 @@ object ScanEngine {
         try {
             scanning = true
             if (!ensureModel(app)) { status = "AI models not downloaded yet"; return 0 }
-            val list = dao.pending(); total = list.size; done = 0
+            val list = dao.pending(); total = list.size; done = 0; etaText = ""; val stamps = ArrayDeque<Long>()
             val analyzer = analyzer(app)
             for (p in list) { currentCoroutineContext().ensureActive()
                 progress = done.toFloat() / list.size; status = "Analysing ${done + 1}/${list.size} · ${p.name}"
@@ -78,12 +81,14 @@ object ScanEngine {
                     if ((done + 1) % 15 == 0) clusterFaces(dao) }
                 catch (e: CancellationException) { throw e }
                 catch (e: Throwable) { android.util.Log.w("scan", "failed ${p.name}", e); dao.markAnalyzed(p.id, 2, null) }
-                done++; n++ }
+                done++; n++
+                stamps.addLast(System.currentTimeMillis()); if (stamps.size > 25) stamps.removeFirst()
+                if (stamps.size >= 5) { val perPhoto = (stamps.last() - stamps.first()) / (stamps.size - 1); etaText = etaFormat(perPhoto * (list.size - done) / 1000) } }
             status = "Grouping faces…"; clusterFaces(dao)
             status = "Done · analysed ${pn(n)}"
         } catch (e: CancellationException) { status = "Paused · $n done"; throw e }
         catch (e: Throwable) { status = "Scan error: ${e.message}"; android.util.Log.e("scan", "scan", e) }
-        finally { scanning = false; progress = null; scanLock.unlock() }
+        finally { scanning = false; progress = null; etaText = ""; scanLock.unlock() }
         return n
     }
 

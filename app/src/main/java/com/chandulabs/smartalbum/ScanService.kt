@@ -29,8 +29,9 @@ class ScanService : Service() {
         startForegroundCompat(build("Preparing…", null))
         if (job?.isActive == true) return START_NOT_STICKY
         job = scope.launch {
-            val watcher = launch { snapshotFlow { Triple(ScanEngine.done, ScanEngine.total, ScanEngine.status) }.sample(1000).collectLatest { (d, t, s) ->
-                notify(if (t > 0) build("Analysing photos · $d of $t", if (t > 0) d * 100 / t else null) else build(s, null)) } }
+            val watcher = launch { snapshotFlow { listOf(ScanEngine.done, ScanEngine.total, ScanEngine.status, ScanEngine.etaText) }.sample(1000).collectLatest { (d, t, s, eta) ->
+                val dn = d as Int; val tt = t as Int; val e = eta as String
+                notify(if (tt > 0) build("Analysing photos · $dn of $tt" + (if (e.isNotEmpty()) " · $e" else ""), dn * 100 / tt) else build(s as String, null)) } }
             try { ScanEngine.scan(this@ScanService) } finally { watcher.cancel() }
             stopForegroundCompat(); stopSelf(startId)
         }

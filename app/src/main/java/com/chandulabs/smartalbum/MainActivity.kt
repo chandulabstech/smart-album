@@ -224,7 +224,7 @@ fun ModelCard(vm: AppViewModel) {
             Text(if (err != null) "AI models could not be downloaded" else "Getting the AI ready", fontWeight = FontWeight.SemiBold, fontSize = 15.sp)
             Text(if (err != null) err else "One-time download of about ${com.chandulabs.smartalbum.ml.ModelStore.totalBytes / 1_048_576} MB. After this the app works fully offline. Wi-Fi recommended.", fontSize = 12.sp, color = Sub2, modifier = Modifier.padding(top = 2.dp))
             if (p != null) { LinearProgressIndicator(progress = { p }, modifier = Modifier.fillMaxWidth().padding(top = 10.dp).height(5.dp).clip(RoundedCornerShape(3.dp)), trackColor = MaterialTheme.colorScheme.surfaceVariant)
-                Text("${(p * 100).toInt()}%  ·  ${vm.status}", fontSize = 12.sp, color = Sub2, modifier = Modifier.padding(top = 6.dp), maxLines = 1, overflow = TextOverflow.Ellipsis) }
+                Text("${(p * 100).toInt()}%  ·  " + (if (vm.etaText.isNotEmpty()) "${vm.etaText}  ·  " else "") + vm.status, fontSize = 12.sp, color = Sub2, modifier = Modifier.padding(top = 6.dp), maxLines = 1, overflow = TextOverflow.Ellipsis) }
             if (err != null) Button({ vm.prepareModel() }, Modifier.padding(top = 10.dp), shape = RoundedCornerShape(50)) { Text("Try again") }
         }
     }
@@ -240,7 +240,7 @@ fun ScanBar(vm: AppViewModel, granted: Boolean, askPerm: () -> Unit) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
                     Text(if (!granted) "Gallery access needed" else if (vm.scanning) "Analysing your photos" else "${pn(pending)} to analyse", fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
-                    Text(if (p != null) "${(p * 100).toInt()}% · ${vm.status}" else vm.status, fontSize = 12.sp, color = Sub2, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text(if (p != null) "${(p * 100).toInt()}%" + (if (vm.etaText.isNotEmpty()) " · ${vm.etaText}" else "") + " · ${vm.status}" else vm.status, fontSize = 12.sp, color = Sub2, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
                 if (!granted) TextButton(onClick = askPerm) { Text("Allow") }
                 else if (vm.scanning) TextButton(onClick = { vm.stopScan() }) { Text("Pause") }
