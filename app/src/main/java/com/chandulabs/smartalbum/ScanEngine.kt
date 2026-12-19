@@ -45,17 +45,20 @@ object ScanEngine {
     suspend fun importMedia(ctx: Context) {
         val app = ctx.applicationContext; val dao = AppDb.get(app).dao()
         status = "Reading your gallery…"; val known = dao.allIds().toHashSet(); val batch = ArrayList<Photo>()
-        val noFolder = dao.idsWithoutFolder().toHashSet()
+        val noFolder = dao.idsWithoutFolder().toHashSet(); val seen = HashSet<Long>(); var queried = 0
         for (video in listOf(false, true)) {
             val base = if (video) MediaStore.Video.Media.EXTERNAL_CONTENT_URI else MediaStore.Images.Media.EXTERNAL_CONTENT_URI
             val proj = arrayOf(MediaStore.MediaColumns._ID, MediaStore.MediaColumns.DISPLAY_NAME, MediaStore.MediaColumns.DATE_TAKEN, MediaStore.MediaColumns.DATE_ADDED, MediaStore.MediaColumns.WIDTH, MediaStore.MediaColumns.HEIGHT, MediaStore.MediaColumns.SIZE, MediaStore.MediaColumns.BUCKET_DISPLAY_NAME, if (video) MediaStore.Video.Media.DURATION else MediaStore.MediaColumns._ID)
             try { app.contentResolver.query(base, proj, null, null, "${MediaStore.MediaColumns.DATE_ADDED} DESC")?.use { c ->
-                while (c.moveToNext()) { val id = c.getLong(0); if (id in known) { if (id in noFolder) c.getString(7)?.let { dao.setFolder(id, it) }; continue }
+                while (c.moveToNext()) { val id = c.getLong(0); seen += id; if (id in known) { if (id in noFolder) c.getString(7)?.let { dao.setFolder(id, it) }; continue }
                     val taken = c.getLong(2).takeIf { it > 0 } ?: (c.getLong(3) * 1000)
                     batch += Photo(id, ContentUris.withAppendedId(base, id).toString(), c.getString(1) ?: "item$id", taken, c.getInt(4), c.getInt(5), c.getLong(6), folder = c.getString(7) ?: "", isVideo = video, duration = if (video) c.getLong(8) else 0)
-                    if (batch.size >= 500) { dao.insertPhotos(batch.toList()); batch.clear() } } } } catch (e: CancellationException) { throw e } catch (e: Exception) { android.util.Log.w("import", "query failed (video=$video)", e) }
+                    if (batch.size >= 500) { dao.insertPhotos(batch.toList()); batch.clear() } } }; queried++ } catch (e: CancellationException) { throw e } catch (e: Exception) { android.util.Log.w("import", "query failed (video=$video)", e) }
         }
         if (batch.isNotEmpty()) dao.insertPhotos(batch)
+        // forget photos that were deleted outside the app (only when both gallery queries worked, never on an empty result)
+        if (queried == 2 && seen.isNotEmpty()) { val gone = known - seen
+            if (gone.isNotEmpty()) { for (c in gone.toList().chunked(500)) { dao.deletePhotos(c); c.forEach { dao.clearRows(it); dao.clearFaces(it) } }; dao.deleteEmptyPeople() } }
         status = "Gallery indexed"
     }
 
