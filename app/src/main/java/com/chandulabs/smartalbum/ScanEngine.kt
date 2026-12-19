@@ -17,6 +17,14 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 
+/** Which gallery folders the user wants analysed. Nothing is analysed until the user has chosen. */
+object ScanScope {
+    class State(val chosen: Boolean, val all: Boolean, val folders: Set<String>) { fun includes(folder: String) = chosen && (all || folder in folders) }
+    private fun prefs(c: Context) = c.applicationContext.getSharedPreferences("scope", Context.MODE_PRIVATE)
+    fun load(c: Context): State { val p = prefs(c); return State(p.getBoolean("chosen", false), p.getBoolean("all", false), p.getStringSet("folders", emptySet())!!.toSet()) }
+    fun save(c: Context, all: Boolean, folders: Set<String>) { prefs(c).edit().putBoolean("chosen", true).putBoolean("all", all).putStringSet("folders", folders).apply() }
+}
+
 /**
  * Process-wide photo analysis. The screen, the foreground service and the background worker all call the same
  * functions here, and a lock guarantees that only one scan runs at a time.
@@ -72,7 +80,9 @@ object ScanEngine {
         try {
             scanning = true
             if (!ensureModel(app)) { status = "AI models not downloaded yet"; return 0 }
-            val list = dao.pending(); total = list.size; done = 0; etaText = ""; val stamps = ArrayDeque<Long>()
+            val scope = ScanScope.load(app)
+            if (!scope.chosen) { status = "Choose which folders to analyse first"; return 0 }
+            val list = dao.pending().filter { scope.includes(it.folder) }; total = list.size; done = 0; etaText = ""; val stamps = ArrayDeque<Long>()
             val analyzer = analyzer(app)
             for (p in list) { currentCoroutineContext().ensureActive()
                 progress = done.toFloat() / list.size; status = "Analysing ${done + 1}/${list.size} · ${p.name}"
@@ -92,7 +102,7 @@ object ScanEngine {
         return n
     }
 
-    suspend fun pendingCount(ctx: Context): Int = AppDb.get(ctx.applicationContext).dao().pendingCount().first()
+    suspend fun pendingCount(ctx: Context): Int { val sc = ScanScope.load(ctx); if (!sc.chosen) return 0; return AppDb.get(ctx.applicationContext).dao().pendingByFolder().first().filter { sc.includes(it.name) }.sumOf { it.n } }
 
     // ---------- people (face groups) ----------
     suspend fun clusterFaces(dao: PhotoDao) = clusterLock.withLock {

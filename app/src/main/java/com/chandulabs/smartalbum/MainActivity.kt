@@ -172,6 +172,9 @@ fun Root(vm: AppViewModel) {
     Box(Modifier.fillMaxSize()) {
         Column(Modifier.fillMaxSize().statusBarsPadding()) {
             ScanBar(vm, granted) { permLauncher.launch(perms) }
+            if (vm.folderDialog) FolderPicker(vm)
+            val pendAll by vm.pendingAll.collectAsState(); var askedFolders by rememberSaveable { mutableStateOf(false) }
+            LaunchedEffect(pendAll, granted) { if (granted && pendAll > 0 && !vm.scopeState.chosen && !askedFolders) { askedFolders = true; vm.folderDialog = true } }
             Box(Modifier.weight(1f)) {
                 AnimatedContent(targetState = Triple(tab, stack.size, stack.lastOrNull()), contentKey = { it }, label = "nav", transitionSpec = {
                     val ease = CubicBezierEasing(.2f, .8f, .2f, 1f)
@@ -234,10 +237,33 @@ fun ModelCard(vm: AppViewModel) {
     }
 }
 
+/** Lets the user pick which gallery folders Smart Album analyses. */
+@Composable
+fun FolderPicker(vm: AppViewModel) {
+    val folders by vm.folders.collectAsState(); val sc = vm.scopeState
+    val sel = remember { mutableStateListOf<String>().also { l -> l.addAll(if (sc.chosen) (if (sc.all) vm.folders.value.map { it.name } else sc.folders) else emptyList()) } }
+    AlertDialog(onDismissRequest = { vm.folderDialog = false }, title = { Text("Which folders should Smart Album analyse?") },
+        text = { Column { Text("Only photos in the folders you tick are analysed. You can change this later in the Library tab.", fontSize = 13.sp, color = Sub2)
+            Row(Modifier.fillMaxWidth().padding(top = 8.dp), horizontalArrangement = Arrangement.SpaceBetween) {
+                TextButton({ sel.clear(); sel.addAll(folders.map { it.name }) }) { Text("Select all") }; TextButton({ sel.clear() }) { Text("Select none") } }
+            LazyColumn(Modifier.heightIn(max = 340.dp)) { items(folders, key = { it.name }) { f ->
+                Row(Modifier.fillMaxWidth().clickable { if (f.name in sel) sel.remove(f.name) else sel.add(f.name) }, verticalAlignment = Alignment.CenterVertically) {
+                    Checkbox(f.name in sel, { if (it) sel.add(f.name) else sel.remove(f.name) }); Column(Modifier.weight(1f)) { Text(f.name, maxLines = 1, overflow = TextOverflow.Ellipsis); Text(pn(f.n), fontSize = 12.sp, color = Sub2) } } } } } },
+        confirmButton = { TextButton({ vm.setScope(sel.size == folders.size, sel.toSet()) }, enabled = sel.isNotEmpty()) { Text("Analyse selected") } },
+        dismissButton = { TextButton({ vm.folderDialog = false }) { Text("Not now") } })
+}
+
 @Composable
 fun ScanBar(vm: AppViewModel, granted: Boolean, askPerm: () -> Unit) {
     val pending by vm.pending.collectAsState(); val p = vm.progress
     if (granted && (vm.modelDownload != null || vm.modelError != null)) { ModelCard(vm); return }
+    val pendingAll by vm.pendingAll.collectAsState()
+    if (granted && !vm.scopeState.chosen && pendingAll > 0 && !vm.scanning) {
+        Surface(color = MaterialTheme.colorScheme.surface, shape = RoundedCornerShape(16.dp), modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 6.dp)) {
+            Row(Modifier.padding(start = 14.dp, end = 10.dp, top = 8.dp, bottom = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) { Text("Choose what to analyse", fontWeight = FontWeight.SemiBold, fontSize = 14.sp); Text("${pn(pendingAll)} found · pick the folders you want", fontSize = 12.sp, color = Sub2) }
+                Button(onClick = { vm.folderDialog = true }, shape = RoundedCornerShape(50), contentPadding = PaddingValues(horizontal = 16.dp, vertical = 4.dp)) { Text("Choose") } } }
+        return }
     if (granted && !vm.scanning && pending == 0) return
     Surface(color = MaterialTheme.colorScheme.surface, shape = RoundedCornerShape(16.dp), modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 6.dp)) {
         Column(Modifier.padding(start = 14.dp, end = 6.dp, top = 8.dp, bottom = 8.dp)) {
@@ -525,7 +551,8 @@ fun LibraryTab(vm: AppViewModel, push: (Sub) -> Unit) {
             Row1(Icons.Filled.Brightness4, Color(0xFFFFD60A), "Very dark or bright") { push(Sub("Very dark or bright", loader = { vm.tool("dark") })) }; HorizontalDivider(Modifier.padding(start = 58.dp), color = MaterialTheme.colorScheme.outlineVariant)
             Row1(Icons.Filled.Storage, Color(0xFF34C759), "Largest files") { push(Sub("Largest files", loader = { vm.tool("large") })) }; HorizontalDivider(Modifier.padding(start = 58.dp), color = MaterialTheme.colorScheme.outlineVariant)
             Row1(Icons.Filled.PhotoSizeSelectSmall, Color(0xFFAF52DE), "Low resolution") { push(Sub("Low resolution", loader = { vm.tool("lowres") })) } }
-        Group("Maintenance") { Row1(Icons.Filled.Refresh, Color(0xFF0A84FF), "Scan gallery for new photos", "Look for photos and videos added since the last scan", chevron = false) { vm.importGallery(true) }; HorizontalDivider(Modifier.padding(start = 58.dp), color = MaterialTheme.colorScheme.outlineVariant)
+        Group("Maintenance") { Row1(Icons.Filled.FolderOpen, Color(0xFFFF9F0A), "Folders to analyse", if (!vm.scopeState.chosen) "Not chosen yet" else if (vm.scopeState.all) "All folders" else "${vm.scopeState.folders.size} folder${if (vm.scopeState.folders.size == 1) "" else "s"} chosen", chevron = false) { vm.folderDialog = true }; HorizontalDivider(Modifier.padding(start = 58.dp), color = MaterialTheme.colorScheme.outlineVariant)
+            Row1(Icons.Filled.Refresh, Color(0xFF0A84FF), "Scan gallery for new photos", "Look for photos and videos added since the last scan", chevron = false) { vm.importGallery(true) }; HorizontalDivider(Modifier.padding(start = 58.dp), color = MaterialTheme.colorScheme.outlineVariant)
             Row1(Icons.Filled.Bolt, Color(0xFF30D158), "Keep analysing in background", "Allow Smart Album to ignore battery optimisation so analysis is not stopped", chevron = false) { try { vm.context().startActivity(android.content.Intent(android.provider.Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS).addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)) } catch (_: Exception) { vm.toast("Open Settings → Battery → Smart Album") } }; HorizontalDivider(Modifier.padding(start = 58.dp), color = MaterialTheme.colorScheme.outlineVariant)
             Row1(Icons.Filled.Groups, Color(0xFFFF9F0A), "Re-group faces", "Rebuild people groups if they look wrong", chevron = false) { askRegroup = true } }
         Group("Updates") { Row1(Icons.Filled.SystemUpdate, Color(0xFF0A84FF), "Check for updates", "You have version ${UpdateChecker.current(LocalContext.current)}", chevron = false) { vm.checkUpdate(true) }; HorizontalDivider(Modifier.padding(start = 58.dp), color = MaterialTheme.colorScheme.outlineVariant)

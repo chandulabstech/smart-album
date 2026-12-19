@@ -8,6 +8,7 @@ import android.provider.MediaStore
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.chandulabs.smartalbum.ml.Analyzer
@@ -46,7 +47,12 @@ class AppViewModel(private val app: Application) : AndroidViewModel(app) {
     val folders = dao.folders().stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
     val videos = dao.videos().stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
     val albums = dao.albums().stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
-    val pending = dao.pendingCount().stateIn(viewModelScope, SharingStarted.Eagerly, 0)
+    var scopeState by mutableStateOf(ScanScope.load(app)); var folderDialog by mutableStateOf(false)
+    /** Photos waiting for analysis inside the folders the user chose (0 until they choose). */
+    val pending = combine(dao.pendingByFolder(), snapshotFlow { scopeState }) { rows, sc -> rows.filter { sc.includes(it.name) }.sumOf { it.n } }.stateIn(viewModelScope, SharingStarted.Eagerly, 0)
+    /** Photos waiting overall; used to ask the user which folders to analyse the first time. */
+    val pendingAll = dao.pendingCount().stateIn(viewModelScope, SharingStarted.Eagerly, 0)
+    fun setScope(all: Boolean, folders: Set<String>) { ScanScope.save(getApplication(), all, folders); scopeState = ScanScope.load(getApplication()); folderDialog = false; startScan() }
     val total = dao.total().stateIn(viewModelScope, SharingStarted.Eagerly, 0)
     val people = dao.people().stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
     val albumLinks = dao.albumLinks().stateIn(viewModelScope, SharingStarted.Eagerly, 0)
@@ -65,6 +71,7 @@ class AppViewModel(private val app: Application) : AndroidViewModel(app) {
     }
     /** Analysis runs in a foreground service, so it keeps going with the screen off or the app closed. */
     fun startScan() { if (scanning) return
+        if (!scopeState.chosen) { folderDialog = true; return }
         viewModelScope.launch(Dispatchers.Default) {
             if (!com.chandulabs.smartalbum.ml.ModelStore.available(getApplication())) { prepareModel(); return@launch }
             ScanService.start(getApplication()) } }

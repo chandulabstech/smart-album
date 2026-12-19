@@ -14,6 +14,7 @@ data class Photo(
     @ColumnInfo(defaultValue = "") val folder: String = "",
     @ColumnInfo(defaultValue = "0") val isVideo: Boolean = false, @ColumnInfo(defaultValue = "0") val duration: Long = 0,   // videos: length in ms   // device folder (MediaStore bucket): Camera, Screenshots, WhatsApp Images…
 )
+class PendingFolder(val name: String, val n: Int)
 class FolderRow(val name: String, val n: Int, val coverUri: String)
 
 /** The catalog table: one row per detail of a photo (key/value/score). */
@@ -53,6 +54,7 @@ interface PhotoDao {
     @Query("SELECT id FROM photos") suspend fun allIds(): List<Long>
     @Query("SELECT * FROM photos WHERE analyzed = 0 ORDER BY takenAt DESC") suspend fun pending(): List<Photo>
     @Query("SELECT COUNT(*) FROM photos WHERE analyzed = 0") fun pendingCount(): Flow<Int>
+    @Query("SELECT folder AS name, COUNT(*) AS n FROM photos WHERE analyzed = 0 AND trashedAt IS NULL GROUP BY folder") fun pendingByFolder(): Flow<List<PendingFolder>>
     @Query("SELECT COUNT(*) FROM photos") fun total(): Flow<Int>
     @Insert(onConflict = OnConflictStrategy.IGNORE) suspend fun insertPhotos(p: List<Photo>)
     @Query("DELETE FROM photos WHERE id IN (:ids)") suspend fun deletePhotos(ids: List<Long>)
