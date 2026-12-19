@@ -146,13 +146,12 @@ fun Root(vm: AppViewModel) {
     var granted by remember { mutableStateOf(false) }
     val perms = remember { if (Build.VERSION.SDK_INT >= 33) arrayOf(Manifest.permission.READ_MEDIA_IMAGES, Manifest.permission.READ_MEDIA_VIDEO, Manifest.permission.ACCESS_MEDIA_LOCATION) else arrayOf(Manifest.permission.READ_EXTERNAL_STORAGE, Manifest.permission.ACCESS_MEDIA_LOCATION) }
     val permLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { r -> granted = r.entries.any { it.key != Manifest.permission.ACCESS_MEDIA_LOCATION && it.value }; if (granted) { vm.importGallery(); vm.prepareModel() } }
-    LaunchedEffect(Unit) { permLauncher.launch(perms) }
+    val notifLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { }
+    LaunchedEffect(Unit) { permLauncher.launch(perms); if (Build.VERSION.SDK_INT >= 33 && androidx.core.content.ContextCompat.checkSelfPermission(ctx, Manifest.permission.POST_NOTIFICATIONS) != android.content.pm.PackageManager.PERMISSION_GRANTED) notifLauncher.launch(Manifest.permission.POST_NOTIFICATIONS) }
     val delLauncher = rememberLauncherForActivityResult(ActivityResultContracts.StartIntentSenderForResult()) { }
     var pendingIds by remember { mutableStateOf<List<Long>>(emptyList()) }
     val delResult = rememberLauncherForActivityResult(ActivityResultContracts.StartIntentSenderForResult()) { r -> if (r.resultCode == Activity.RESULT_OK) vm.deleted(pendingIds) }
     LaunchedEffect(Unit) { vm.deleteRequests.collect { (sender, ids) -> pendingIds = ids; delResult.launch(androidx.activity.result.IntentSenderRequest.Builder(sender).build()) } }
-    val window = (ctx as Activity).window
-    LaunchedEffect(vm.scanning) { if (vm.scanning) window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON) else window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON) }
 
     var tab by remember { mutableStateOf(0) }
     val stack = remember { mutableStateListOf<Sub>() }
@@ -487,6 +486,7 @@ fun LibraryTab(vm: AppViewModel, push: (Sub) -> Unit) {
             Row1(Icons.Filled.Storage, Color(0xFF34C759), "Largest files") { push(Sub("Largest files", loader = { vm.tool("large") })) }; HorizontalDivider(Modifier.padding(start = 58.dp), color = MaterialTheme.colorScheme.outlineVariant)
             Row1(Icons.Filled.PhotoSizeSelectSmall, Color(0xFFAF52DE), "Low resolution") { push(Sub("Low resolution", loader = { vm.tool("lowres") })) } }
         Group("Maintenance") { Row1(Icons.Filled.Refresh, Color(0xFF0A84FF), "Scan gallery for new photos", "Look for photos and videos added since the last scan", chevron = false) { vm.importGallery(true) }; HorizontalDivider(Modifier.padding(start = 58.dp), color = MaterialTheme.colorScheme.outlineVariant)
+            Row1(Icons.Filled.Bolt, Color(0xFF30D158), "Keep analysing in background", "Allow Smart Album to ignore battery optimisation so analysis is not stopped", chevron = false) { try { vm.context().startActivity(android.content.Intent(android.provider.Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS).addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)) } catch (_: Exception) { vm.toast("Open Settings → Battery → Smart Album") } }; HorizontalDivider(Modifier.padding(start = 58.dp), color = MaterialTheme.colorScheme.outlineVariant)
             Row1(Icons.Filled.Groups, Color(0xFFFF9F0A), "Re-group faces", "Rebuild people groups if they look wrong", chevron = false) { askRegroup = true } }
         Group("Appearance") { val c = LocalContext.current; Row1(Icons.Filled.DarkMode, Color(0xFF5E5CE6), "Theme", when (Appearance.mode) { "dark" -> "Dark"; "light" -> "Light"; else -> "Match system" }, chevron = false) { Appearance.mode = when (Appearance.mode) { "dark" -> "light"; "light" -> "system"; else -> "dark" }; c.getSharedPreferences("ui", Context.MODE_PRIVATE).edit().putString("mode", Appearance.mode).apply() } }
         Group("About") { Row1(Icons.Filled.PhotoLibrary, Color(0xFF0A84FF), "Smart Album", "Version 1.0  ·  Made by Chandramohan, ChanduLabs", chevron = false) {}; HorizontalDivider(Modifier.padding(start = 58.dp), color = MaterialTheme.colorScheme.outlineVariant)

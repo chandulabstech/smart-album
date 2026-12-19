@@ -31,8 +31,11 @@ private val MONTHS = listOf("january", "february", "march", "april", "may", "jun
 
 class AppViewModel(app: Application) : AndroidViewModel(app) {
     private val db = AppDb.get(app); val dao = db.dao()
-    val clip = Clip(app); private val analyzer = Analyzer(app, clip, FaceEngine(app))
-    var status by mutableStateOf("Ready"); var progress by mutableStateOf<Float?>(null); var scanning by mutableStateOf(false); var modelReady by mutableStateOf(false); var modelDownload by mutableStateOf<Float?>(null); var modelError by mutableStateOf<String?>(null)
+    val clip = ScanEngine.clip(app)
+    var status: String get() = ScanEngine.status; set(v) { ScanEngine.status = v }
+    val progress: Float? get() = ScanEngine.progress; val scanning: Boolean get() = ScanEngine.scanning
+    var modelReady: Boolean get() = ScanEngine.modelReady; set(v) { ScanEngine.modelReady = v }
+    var modelDownload by mutableStateOf<Float?>(null); var modelError by mutableStateOf<String?>(null)
     var unlocked by mutableStateOf(false)
     val timeline = dao.timeline().stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
     val favorites = dao.favorites().stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
@@ -49,51 +52,27 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     val faceCount = dao.faceCount().stateIn(viewModelScope, SharingStarted.Eagerly, 0)
     val catalogSize = dao.catalogSize().stateIn(viewModelScope, SharingStarted.Eagerly, 0)
     val deleteRequests = MutableSharedFlow<Pair<IntentSender, List<Long>>>(extraBufferCapacity = 1)
-    private var scanJob: Job? = null; private var embCache: List<Pair<Long, FloatArray>>? = null
+    private var embCache: List<Pair<Long, FloatArray>>? = null; private var embGen = -1
 
     // ---------- library import + scan ----------
     fun importGallery(userAsked: Boolean = false) = viewModelScope.launch(Dispatchers.IO) {
         val before = dao.allIds().size; if (userAsked) toast("Scanning your gallery…")
-        status = "Reading your gallery…"; val known = dao.allIds().toHashSet(); val batch = ArrayList<Photo>()
-        val noFolder = dao.idsWithoutFolder().toHashSet()
-        for (video in listOf(false, true)) {
-            val base = if (video) MediaStore.Video.Media.EXTERNAL_CONTENT_URI else MediaStore.Images.Media.EXTERNAL_CONTENT_URI
-            val proj = arrayOf(MediaStore.MediaColumns._ID, MediaStore.MediaColumns.DISPLAY_NAME, MediaStore.MediaColumns.DATE_TAKEN, MediaStore.MediaColumns.DATE_ADDED, MediaStore.MediaColumns.WIDTH, MediaStore.MediaColumns.HEIGHT, MediaStore.MediaColumns.SIZE, MediaStore.MediaColumns.BUCKET_DISPLAY_NAME, if (video) MediaStore.Video.Media.DURATION else MediaStore.MediaColumns._ID)
-            try { getApplication<Application>().contentResolver.query(base, proj, null, null, "${MediaStore.MediaColumns.DATE_ADDED} DESC")?.use { c ->
-                while (c.moveToNext()) { val id = c.getLong(0); if (id in known) { if (id in noFolder) c.getString(7)?.let { dao.setFolder(id, it) }; continue }
-                    val taken = c.getLong(2).takeIf { it > 0 } ?: (c.getLong(3) * 1000)
-                    batch += Photo(id, ContentUris.withAppendedId(base, id).toString(), c.getString(1) ?: "item$id", taken, c.getInt(4), c.getInt(5), c.getLong(6), folder = c.getString(7) ?: "", isVideo = video, duration = if (video) c.getLong(8) else 0)
-                    if (batch.size >= 500) { dao.insertPhotos(batch.toList()); batch.clear() } } } } catch (e: Exception) { android.util.Log.w("import", "query failed (video=$video)", e) }
-        }
-        if (batch.isNotEmpty()) dao.insertPhotos(batch)
+        ScanEngine.importMedia(getApplication())
         // drop rows whose photo no longer exists on the phone
         if (dao.meta("clusterVer")?.v != "3") { dao.allFaces().forEach { dao.assignFace(it.id, null) }; dao.deleteEmptyPeople(); clusterFaces(); dao.putMeta(Meta("clusterVer", "3")) }
         syncPersonAlbums(); status = "Gallery indexed"; if (userAsked) { val added = dao.allIds().size - before; toast(if (added > 0) "Found $added new item${if (added == 1) "" else "s"}, analysing them now" else "Gallery is up to date, nothing new") }; if (dao.pendingCount().first() > 0 && !scanning) startScan()
     }
-    fun startScan() { if (scanJob?.isActive == true) return
-        scanJob = viewModelScope.launch(Dispatchers.Default) {
-            scanning = true
-            try {
-                if (!modelReady) { if (!com.chandulabs.smartalbum.ml.ModelStore.available(getApplication())) { scanning = false; prepareModel(); return@launch }; clip.load { status = it }; modelReady = true }
-                val list = dao.pending(); var done = 0
-                for (p in list) { if (!isActive) break
-                    progress = done.toFloat() / list.size; status = "Analysing ${done + 1}/${list.size} · ${p.name}"
-                    try { val a = analyzer.analyze(p); dao.clearRows(p.id); dao.insertRows(a.rows); dao.putEmbedding(com.chandulabs.smartalbum.Embedding(p.id, Clip.toBytes(a.embedding))); dao.markAnalyzed(p.id, 1, a.summary); embCache = null
-                        dao.clearFaces(p.id); if (a.faces.isNotEmpty()) dao.insertFaces(a.faces.map { Face(photoId = p.id, personId = null, emb = Clip.toBytes(it.embedding), thumb = it.thumb, size = it.size, l = it.box[0], t = it.box[1], r = it.box[2], b = it.box[3]) })
-                        if ((done + 1) % 15 == 0) clusterFaces() }
-                    catch (e: Throwable) { android.util.Log.w("scan", "failed ${p.name}", e); dao.markAnalyzed(p.id, 2, null) }
-                    done++ }
-                status = "Grouping faces…"; clusterFaces()
-                status = if (isActive) "Done · analysed ${pn(done)}" else "Paused · $done done"
-            } catch (e: Throwable) { status = "Scan error: ${e.message}"; android.util.Log.e("scan", "scan", e) }
-            scanning = false; progress = null
-        } }
-    fun stopScan() { scanJob?.cancel(); scanning = false; progress = null }
+    /** Analysis runs in a foreground service, so it keeps going with the screen off or the app closed. */
+    fun startScan() { if (scanning) return
+        viewModelScope.launch(Dispatchers.Default) {
+            if (!com.chandulabs.smartalbum.ml.ModelStore.available(getApplication())) { prepareModel(); return@launch }
+            ScanService.start(getApplication()) } }
+    fun stopScan() { ScanService.stop(getApplication()) }
     fun prepareModel() = viewModelScope.launch(Dispatchers.Default) { if (!modelReady && modelDownload == null) try {
         modelError = null
         if (!com.chandulabs.smartalbum.ml.ModelStore.available(getApplication())) { modelDownload = 0f
             try { com.chandulabs.smartalbum.ml.ModelStore.download(getApplication()) { p, msg -> modelDownload = p; status = msg } } finally { modelDownload = null } }
-        clip.load { status = it }; modelReady = true; status = "Ready · AI works offline"
+        ScanEngine.ensureModel(getApplication()); status = "Ready · AI works offline"
         if (dao.pendingCount().first() > 0 && !scanning) startScan()
     } catch (e: Throwable) { android.util.Log.w("model", "prepare failed", e); modelError = e.message ?: "Could not prepare the AI models"; status = "AI models not ready" } }
 
@@ -122,7 +101,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         var related = emptyList<Photo>()
         if (words.isNotEmpty() && modelReady) try {
             val t = clip.embedText("a photo of " + words.joinToString(" ")); val seen = exact.map { it.id }.toSet()
-            val embs = embCache ?: dao.embeddings().map { it.photoId to Clip.fromBytes(it.vec) }.also { embCache = it }
+            val g = ScanEngine.gen; val embs = embCache.takeIf { embGen == g } ?: dao.embeddings().map { it.photoId to Clip.fromBytes(it.vec) }.also { embCache = it; embGen = g }
             val top = embs.filter { it.first !in seen && (allowed == null || it.first in allowed!!) }.map { it.first to Clip.dot(t, it.second) }.filter { it.second > .24f }.sortedByDescending { it.second }.take(60).map { it.first }
             val ph = dao.byIds(top).filter(vis).associateBy { it.id }; related = top.mapNotNull { ph[it] }
         } catch (_: Throwable) {}
@@ -277,48 +256,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             deleteRequests.tryEmit(MediaStore.createDeleteRequest(getApplication<Application>().contentResolver, uris).intentSender to ids) } }
     fun deleted(ids: List<Long>) = act { dao.deletePhotos(ids); ids.forEach { dao.clearRows(it) } }
     // ---------- people (face groups) ----------
-    private val clusterLock = Mutex()
-    suspend fun clusterFaces() = clusterLock.withLock {
-        val all = dao.allFaces(); if (all.none { it.personId == null }) return@withLock
-        val emb = all.associate { it.id to Clip.fromBytes(it.emb) }
-        val sum = HashMap<Long, FloatArray>(); val cnt = HashMap<Long, Int>()
-        fun addTo(p: Long, e: FloatArray) { val v = sum.getOrPut(p) { FloatArray(e.size) }; for (i in e.indices) v[i] += e[i]; cnt[p] = (cnt[p] ?: 0) + 1 }
-        all.filter { it.personId != null }.forEach { addTo(it.personId!!, emb[it.id]!!) }
-        // average-link similarity = dot(face, mean of members): robust against chaining of look-alike faces
-        fun avgSim(e: FloatArray, p: Long): Float { val v = sum[p]!!; val n = cnt[p]!!; var d = 0f; for (i in e.indices) d += e[i] * v[i]; return d / n }
-        for (f in all.filter { it.personId == null }.sortedByDescending { it.size }) {
-            val e = emb[f.id]!!; var best: Long? = null; var bs = -1f
-            for (p in sum.keys) { val sc = avgSim(e, p); if (sc > bs) { bs = sc; best = p } }
-            val need = if (f.size >= 64) .50f else .55f
-            val pid = if (best != null && bs >= need) best else if (f.size >= 64) dao.addPerson(Person(name = "")) else null
-            if (pid != null) { dao.assignFace(f.id, pid); addTo(pid, e) }
-        }
-        // merge clusters of the same person that were split (average-link between clusters)
-        var merged = true
-        while (merged) { merged = false; val ids = sum.keys.toList(); var bestPair: Pair<Long, Long>? = null; var bv = .52f
-            for (i in ids.indices) for (j in i + 1 until ids.size) { val a = sum[ids[i]]!!; val b = sum[ids[j]]!!; var d = 0f; for (k in a.indices) d += a[k] * b[k]; d /= (cnt[ids[i]]!! * cnt[ids[j]]!!); if (d > bv) { bv = d; bestPair = ids[i] to ids[j] } }
-            bestPair?.let { (x, y) -> val keep = if (cnt[x]!! >= cnt[y]!!) x else y; val drop = if (keep == x) y else x
-                val named = dao.peopleList().associateBy { it.id }; val (kp, dp) = named[keep] to named[drop]
-                if (dp != null && dp.name.isNotBlank() && (kp?.name ?: "").isBlank()) dao.renamePerson(keep, dp.name)
-                dao.moveFaces(drop, keep); dao.deletePerson(drop)
-                val sv = sum[keep]!!; val dv = sum.remove(drop)!!; for (k in sv.indices) sv[k] += dv[k]; cnt[keep] = cnt[keep]!! + cnt.remove(drop)!!; merged = true } }
-        syncPersonAlbums()
-    }
-    private val syncLock = Mutex()
-    /** Every named, visible person gets an album with their name that mirrors their photos; stale ones are removed. */
-    suspend fun syncPersonAlbums() = syncLock.withLock {
-        val people = dao.peopleList().filter { it.name.isNotBlank() && !it.hidden }.associateBy { it.id }
-        val albums = dao.albumsList().filter { it.personId != null }
-        for (a in albums) if (a.personId !in people) { dao.clearAlbum(a.id); dao.deleteAlbum(a.id) }
-        for (p in people.values) {
-            val existing = albums.firstOrNull { it.personId == p.id }
-            val aid = existing?.id ?: dao.addAlbum(Album(name = p.name, personId = p.id))
-            if (existing != null && existing.name != p.name) dao.renameAlbum(aid, p.name)
-            val want = dao.photoIdsOfPerson(p.id).toSet(); val have = dao.albumIds(aid).toSet()
-            (want - have).takeIf { it.isNotEmpty() }?.let { add -> add.chunked(400).forEach { c -> dao.addAuto(c.map { AlbumPhoto(aid, it, false) }) } }
-            (have - want).takeIf { it.isNotEmpty() }?.let { rm -> rm.toList().chunked(400).forEach { c -> dao.removeAuto(aid, c) } }
-        }
-    }
+    suspend fun clusterFaces() = ScanEngine.clusterFaces(dao)
+    suspend fun syncPersonAlbums() = ScanEngine.syncPersonAlbums(dao)
     fun renamePerson(id: Long, name: String) = act { val n = name.trim(); val other = dao.peopleList().firstOrNull { it.id != id && n.isNotEmpty() && it.name.equals(n, true) }
         if (other != null) { dao.moveFaces(id, other.id); dao.deletePerson(id) } else dao.renamePerson(id, n); syncPersonAlbums() }
     fun mergePeople(from: Long, into: Long) = act { dao.moveFaces(from, into); dao.deletePerson(from); syncPersonAlbums() }
@@ -330,6 +269,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     suspend fun personPhotos(id: Long): List<Photo> = dao.byIds(dao.photoIdsOfPerson(id)).filter { it.trashedAt == null && !it.locked }.sortedByDescending { it.takenAt }
     suspend fun faceChips(photoId: Long) = dao.faceChips(photoId)
     suspend fun faceThumb(id: Long) = dao.faceThumb(id)
+    fun context(): android.content.Context = getApplication()
     fun toast(msg: String) { android.os.Handler(android.os.Looper.getMainLooper()).post { android.widget.Toast.makeText(getApplication(), msg, android.widget.Toast.LENGTH_LONG).show() } }
     /** Rebuild all face groups from scratch, then carry existing names over to the new groups that contain those same faces. */
     fun regroupFaces() = act {
