@@ -1,0 +1,15 @@
+# build output / IDE
+build/
+.gradle/
+.idea/
+*.iml
+local.properties
+captures/
+# signing secrets: NEVER commit
+release.keystore
+*.jks
+*.keystore
+keystore.properties
+# AI models are downloaded by the app on first run (see ModelStore.kt)
+app/src/main/assets/*.onnx
+app/src/main/assets/tokenizer.json

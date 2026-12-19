@@ -1,0 +1,5 @@
+-keep class ai.onnxruntime.** { *; }
+-keep class com.chandulabs.smartalbum.** { *; }
+-dontwarn ai.onnxruntime.**
+-dontwarn com.google.mlkit.**
+-dontwarn org.jetbrains.annotations.**

@@ -1,0 +1,7 @@
+A photo gallery that understands your pictures without ever sending them anywhere. No account, no cloud, no tracking.
+
+Search for "cat", "pizza", "birthday party", "sunset", a place, a colour, text inside a photo, or a person's name. Faces are grouped so you can name people, and each named person gets an album automatically. Smart suggestions propose albums for events and trips, and help you clean up screenshots and blurry photos.
+
+Includes Years / Months / Days views, pinch-to-zoom grid, favourites, archive, trash, a PIN-locked folder, videos, and all your phone's folders.
+
+Everything runs on your phone. The AI models (about 165 MB) are downloaded once on first launch; after that the app works fully offline.
