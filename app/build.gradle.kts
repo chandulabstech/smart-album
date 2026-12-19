@@ -11,7 +11,7 @@ android {
     compileSdk = 35
     defaultConfig {
         applicationId = "com.chandulabs.smartalbum"
-        minSdk = 26; targetSdk = 35; versionCode = 1; versionName = "1.0"
+        minSdk = 26; targetSdk = 35; versionCode = 2; versionName = "1.1"
         ndk { abiFilters += listOf("arm64-v8a") }
     }
     signingConfigs { create("release") { if (ksProps.getProperty("storePassword") != null) { storeFile = rootProject.file(ksProps.getProperty("storeFile", "release.keystore").removePrefix("../")); storePassword = ksProps.getProperty("storePassword"); keyAlias = ksProps.getProperty("keyAlias"); keyPassword = ksProps.getProperty("keyPassword") } } }

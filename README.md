@@ -25,7 +25,7 @@ and MobileFaceNet (ArcFace) for face matching. Results are stored with Room (SQL
 
 ## First run
 The AI models (about 165 MB) are downloaded **once** from their original public sources (Hugging Face) and checked against a SHA-256 hash.
-This is the only network use in the app. After that it works fully offline. Analysis takes roughly one second per photo, so a large
+The only other network use is an optional once-a-day check for a newer release on GitHub (switchable off in the Library tab). Otherwise it works fully offline. Analysis takes roughly one second per photo, so a large
 library needs a while (keep the phone charging).
 
 ## Requirements

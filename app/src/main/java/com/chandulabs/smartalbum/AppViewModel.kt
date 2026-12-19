@@ -29,7 +29,7 @@ private val SYN = mapOf("kitten" to "cat", "kitty" to "cat", "puppy" to "dog", "
     "run" to "running", "swim" to "swimming", "dance" to "dancing", "cook" to "cooking", "pet" to "animal", "pets" to "animal", "bike" to "bicycle")
 private val MONTHS = listOf("january", "february", "march", "april", "may", "june", "july", "august", "september", "october", "november", "december")
 
-class AppViewModel(app: Application) : AndroidViewModel(app) {
+class AppViewModel(private val app: Application) : AndroidViewModel(app) {
     private val db = AppDb.get(app); val dao = db.dao()
     val clip = ScanEngine.clip(app)
     var status: String get() = ScanEngine.status; set(v) { ScanEngine.status = v }
@@ -270,6 +270,20 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     suspend fun faceChips(photoId: Long) = dao.faceChips(photoId)
     suspend fun faceThumb(id: Long) = dao.faceThumb(id)
     fun context(): android.content.Context = getApplication()
+    // ---------- update check ----------
+    private val uprefs = app.getSharedPreferences("update", android.content.Context.MODE_PRIVATE)
+    var autoUpdate by mutableStateOf(uprefs.getBoolean("auto", true)); var update by mutableStateOf<UpdateChecker.Info?>(null)
+    fun toggleAutoUpdate(on: Boolean) { autoUpdate = on; uprefs.edit().putBoolean("auto", on).apply() }
+    fun dismissUpdate() { update?.let { uprefs.edit().putString("dismissed", it.version).apply() }; update = null }
+    fun checkUpdate(manual: Boolean) = viewModelScope.launch(Dispatchers.IO) {
+        if (!manual && (!autoUpdate || System.currentTimeMillis() - uprefs.getLong("last", 0) < 24 * 3600_000L)) return@launch
+        val info = UpdateChecker.latest()
+        if (info == null) { if (manual) toast("Couldn't check for updates. Are you online?"); return@launch }
+        uprefs.edit().putLong("last", System.currentTimeMillis()).apply()
+        val mine = UpdateChecker.current(getApplication())
+        if (UpdateChecker.newer(info.version, mine)) { if (manual || uprefs.getString("dismissed", "") != info.version) update = info }
+        else if (manual) toast("You're up to date (version $mine)")
+    }
     fun toast(msg: String) { android.os.Handler(android.os.Looper.getMainLooper()).post { android.widget.Toast.makeText(getApplication(), msg, android.widget.Toast.LENGTH_LONG).show() } }
     /** Rebuild all face groups from scratch, then carry existing names over to the new groups that contain those same faces. */
     fun regroupFaces() = act {
