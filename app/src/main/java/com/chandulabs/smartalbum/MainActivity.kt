@@ -161,6 +161,10 @@ fun Root(vm: AppViewModel) {
     var tab by remember { mutableStateOf(0) }
     val stack = remember { mutableStateListOf<Sub>() }
     var viewer by remember { mutableStateOf<Pair<List<Photo>, Int>?>(null) }
+    // the Locked folder closes itself as soon as the app goes to the background
+    val lifeOwner = androidx.lifecycle.compose.LocalLifecycleOwner.current
+    DisposableEffect(lifeOwner) { val ob = androidx.lifecycle.LifecycleEventObserver { _, e -> if (e == androidx.lifecycle.Lifecycle.Event.ON_STOP && stack.any { it.mode == "locked" }) { viewer = null; val i = stack.indexOfFirst { it.mode == "locked" }; repeat(stack.size - i) { stack.removeLast() } } }
+        lifeOwner.lifecycle.addObserver(ob); onDispose { lifeOwner.lifecycle.removeObserver(ob) } }
     BackHandler(viewer != null || stack.isNotEmpty()) { if (viewer != null) viewer = null else stack.removeLast() }
 
     val view = androidx.compose.ui.platform.LocalView.current; SideEffect { Hap.view = view }
@@ -320,13 +324,44 @@ fun AlbumPicker(vm: AppViewModel, onDismiss: () -> Unit, onPick: (Long?) -> Unit
             OutlinedTextField(newName, { newName = it }, label = { Text("New album name") }, singleLine = true, trailingIcon = { IconButton(onClick = { if (newName.isNotBlank()) { vm.act { val id = vm.dao.addAlbum(Album(name = newName.trim())); scope.launch { onPick(id) } } } }) { Icon(Icons.Filled.Add, null) } }) } })
 }
 
+/** Full-screen passcode entry in the style of the iOS lock screen: dots, number pad, shake on a wrong PIN. */
 @Composable
 fun PinDialog(vm: AppViewModel, onDismiss: () -> Unit, onOk: () -> Unit) {
-    var pin by remember { mutableStateOf("") }; var hasPin by remember { mutableStateOf(true) }; var err by remember { mutableStateOf(false) }; val scope = rememberCoroutineScope()
+    var pin by remember { mutableStateOf("") }; var first by remember { mutableStateOf<String?>(null) }; var hasPin by remember { mutableStateOf<Boolean?>(null) }
+    var msg by remember { mutableStateOf("") }; val scope = rememberCoroutineScope(); val shake = remember { Animatable(0f) }
     LaunchedEffect(Unit) { hasPin = vm.hasPin() }
-    AlertDialog(onDismissRequest = onDismiss, title = { Text(if (hasPin) "Enter PIN" else "Create a PIN for the Locked folder") },
-        text = { OutlinedTextField(pin, { pin = it.filter(Char::isDigit); err = false }, singleLine = true, isError = err, label = { Text(if (err) "Wrong PIN" else "PIN") }, keyboardOptions = KeyboardOptions(keyboardType = androidx.compose.ui.text.input.KeyboardType.NumberPassword), visualTransformation = androidx.compose.ui.text.input.PasswordVisualTransformation()) },
-        confirmButton = { TextButton({ scope.launch { if (pin.length >= 4 || !hasPin) { if (vm.checkPin(pin)) onOk() else err = true } else err = true } }) { Text("OK") } }, dismissButton = { TextButton(onDismiss) { Text("Cancel") } })
+    fun fail(m: String) { msg = m; pin = ""; Hap.long(); scope.launch { for (x in listOf(-16f, 16f, -11f, 11f, -6f, 6f, 0f)) shake.animateTo(x, tween(45)) } }
+    fun submit() { if (pin.length < 4) return
+        when (hasPin) {
+            true -> scope.launch { if (vm.checkPin(pin)) onOk() else fail("Wrong PIN. Try again.") }
+            false -> if (first == null) { first = pin; pin = ""; msg = "" } else if (first == pin) scope.launch { vm.checkPin(pin); onOk() } else { first = null; fail("The PINs didn't match. Start again.") }
+            null -> {} } }
+    fun press(d: String) { if (pin.length >= 8 || hasPin == null) return; Hap.tick(); pin += d; msg = ""
+        // an existing PIN unlocks the moment it is right, no OK needed
+        if (hasPin == true && pin.length >= 4) { val t = pin; scope.launch { if (vm.checkPin(t)) onOk() } } }
+    val title = when { hasPin == null -> ""; hasPin == true -> "Enter PIN"; first == null -> "Create a PIN"; else -> "Confirm your PIN" }
+    val sub = when { msg.isNotEmpty() -> msg; hasPin == true -> "Locked folder"; hasPin == false && first == null -> "Choose at least 4 digits to protect your private photos"; hasPin == false -> "Enter the same PIN again"; else -> "" }
+    androidx.compose.ui.window.Dialog(onDismissRequest = onDismiss, properties = androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)) {
+        Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
+            Column(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding().padding(horizontal = 32.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
+                Box(Modifier.size(64.dp).clip(CircleShape).background(Color(0xFF30B0C7).copy(alpha = .16f)), contentAlignment = Alignment.Center) { Icon(Icons.Filled.Lock, null, tint = Color(0xFF30B0C7), modifier = Modifier.size(30.dp)) }
+                Spacer(Modifier.height(18.dp)); Text(title, fontSize = 22.sp, fontWeight = FontWeight.SemiBold)
+                Text(sub, fontSize = 14.sp, color = if (msg.isNotEmpty()) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant, textAlign = androidx.compose.ui.text.style.TextAlign.Center, modifier = Modifier.padding(top = 6.dp).heightIn(min = 40.dp))
+                Spacer(Modifier.height(14.dp))
+                Row(Modifier.offset(x = shake.value.dp), horizontalArrangement = Arrangement.spacedBy(16.dp)) { repeat(maxOf(4, pin.length)) { i ->
+                    Box(Modifier.size(14.dp).clip(CircleShape).background(if (i < pin.length) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurface.copy(alpha = .18f))) } }
+                Spacer(Modifier.height(30.dp))
+                @Composable fun Key(content: @Composable () -> Unit, enabled: Boolean = true, fill: Boolean = true, onClick: () -> Unit) {
+                    Box(Modifier.size(76.dp).clip(CircleShape).background(if (fill && enabled) MaterialTheme.colorScheme.onSurface.copy(alpha = .09f) else Color.Transparent).then(if (enabled) Modifier.pressable(.9f, onClick = onClick) else Modifier), contentAlignment = Alignment.Center) { if (enabled) content() } }
+                for (row in listOf("123", "456", "789")) { Row(horizontalArrangement = Arrangement.spacedBy(24.dp)) { for (c in row) Key({ Text(c.toString(), fontSize = 30.sp, fontWeight = FontWeight.Light) }) { press(c.toString()) } }; Spacer(Modifier.height(16.dp)) }
+                Row(horizontalArrangement = Arrangement.spacedBy(24.dp)) {
+                    Key({ Text("Cancel", fontSize = 15.sp, color = MaterialTheme.colorScheme.onSurfaceVariant) }, fill = false, onClick = onDismiss)
+                    Key({ Text("0", fontSize = 30.sp, fontWeight = FontWeight.Light) }) { press("0") }
+                    Key({ Icon(Icons.Filled.Backspace, "Delete", tint = MaterialTheme.colorScheme.onSurfaceVariant) }, enabled = pin.isNotEmpty(), fill = false) { Hap.tick(); pin = pin.dropLast(1) } }
+                Spacer(Modifier.height(24.dp))
+                if (hasPin == false || pin.length >= 4) Button(onClick = { submit() }, enabled = pin.length >= 4, shape = RoundedCornerShape(50), modifier = Modifier.fillMaxWidth().height(50.dp)) {
+                    Text(when { hasPin == true -> "Unlock"; first == null -> "Continue"; else -> "Create PIN" }, fontWeight = FontWeight.SemiBold) }
+            } } }
 }
 
 // ---------------- tabs ----------------
@@ -483,7 +518,7 @@ fun LibraryTab(vm: AppViewModel, push: (Sub) -> Unit) {
         Group { Row1(Icons.Filled.Favorite, Color(0xFFFF375F), "Favorites") { push(Sub("Favorites", flow = vm.favorites)) }; HorizontalDivider(Modifier.padding(start = 58.dp), color = MaterialTheme.colorScheme.outlineVariant)
             Row1(Icons.Filled.Archive, Color(0xFFFF9F0A), "Archive") { push(Sub("Archive", flow = vm.archive, mode = "archive")) }; HorizontalDivider(Modifier.padding(start = 58.dp), color = MaterialTheme.colorScheme.outlineVariant)
             Row1(Icons.Filled.Delete, Color(0xFF8E8E93), "Recently deleted", "${trash.size} items") { push(Sub("Trash", flow = vm.trash, mode = "trash")) }; HorizontalDivider(Modifier.padding(start = 58.dp), color = MaterialTheme.colorScheme.outlineVariant)
-            Row1(Icons.Filled.Lock, Color(0xFF30B0C7), "Locked folder", "PIN protected") { if (vm.unlocked) push(Sub("Locked folder", flow = vm.locked, mode = "locked")) else pin = true }; HorizontalDivider(Modifier.padding(start = 58.dp), color = MaterialTheme.colorScheme.outlineVariant)
+            Row1(Icons.Filled.Lock, Color(0xFF30B0C7), "Locked folder", "PIN protected") { pin = true }; HorizontalDivider(Modifier.padding(start = 58.dp), color = MaterialTheme.colorScheme.outlineVariant)
             Row1(Icons.Filled.VisibilityOff, Color(0xFF5E5CE6), "Hidden people") { push(Sub("Hidden people", mode = "hiddenPeople", loader = { emptyList() })) } }
         Group { Row1(Icons.Filled.Videocam, Color(0xFFFF453A), "Videos", pn(vm.videos.collectAsState().value.size).replace("photo", "video")) { push(Sub("Videos", flow = vm.videos)) } }
         Group("Utilities") { Row1(Icons.Filled.BlurOn, Color(0xFF0A84FF), "Blurry photos") { push(Sub("Blurry photos", loader = { vm.tool("blurry") })) }; HorizontalDivider(Modifier.padding(start = 58.dp), color = MaterialTheme.colorScheme.outlineVariant)

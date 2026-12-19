@@ -303,6 +303,6 @@ class AppViewModel(private val app: Application) : AndroidViewModel(app) {
     // PIN for the locked folder
     private fun hash(s: String) = MessageDigest.getInstance("SHA-256").digest(("op:$s").toByteArray()).joinToString("") { "%02x".format(it) }
     suspend fun hasPin() = dao.meta("pin") != null
-    suspend fun checkPin(p: String): Boolean { val m = dao.meta("pin"); return if (m == null) { dao.putMeta(Meta("pin", hash(p))); unlocked = true; true } else (m.v == hash(p)).also { if (it) unlocked = true } }
+    suspend fun checkPin(p: String): Boolean { val m = dao.meta("pin"); return if (m == null) { dao.putMeta(Meta("pin", hash(p))); true } else (m.v == hash(p)) }
     fun uriOf(p: Photo): Uri = Uri.parse(p.uri)
 }
