@@ -53,3 +53,8 @@ See [PRIVACY.md](PRIVACY.md). Short version: no accounts, no analytics, no ads, 
 Copyright (C) 2026 Chandramohan, ChanduLabs.
 Code: **GPL-3.0-or-later** (see [LICENSE](LICENSE)). Third-party components and AI models have their own licences, listed in
 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md). Please read the note about the face model there before redistributing.
+
+## Support the project
+Smart Album is free and open source, with no ads or tracking, so it has no income. You can help by starring the repo, reporting bugs, translating, or sharing it with someone who wants a private photo gallery.
+
+Planned work: background indexing, better face grouping, multilingual search, replacing the non-open components (face model, ML Kit) and an independent security review. If you want to fund this work, contact ChanduLabs via [chandulabs.in](https://chandulabs.in).
